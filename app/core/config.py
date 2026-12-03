@@ -34,6 +34,17 @@ class Settings(BaseSettings):
     # Local dev convenience: with no DEMO_TOKEN set (and ENV != production), anonymous
     # requests use the demo workspace, like the pre-SaaS app. Never applies in production.
     allow_anonymous_demo: bool = Field(default=True, alias="ALLOW_ANONYMOUS_DEMO")
+    # DEMO_ENABLED=false turns the shared demo workspace off entirely (X-Demo-Token is
+    # ignored and DEMO_TOKEN is no longer required in production).
+    demo_enabled: bool = Field(default=True, alias="DEMO_ENABLED")
+    # Signs session JWTs. Required when ENV=production; dev/test use a fixed dev value.
+    jwt_secret: str = Field(default="", alias="JWT_SECRET")
+    jwt_ttl_hours: int = Field(default=12, alias="JWT_TTL_HOURS")
+    invite_ttl_days: int = Field(default=7, alias="INVITE_TTL_DAYS")
+    # Per-IP budget for signup / login / invite accept / change-password.
+    auth_rate_limit_per_15min: int = Field(default=30, alias="AUTH_RATE_LIMIT_PER_15MIN")
+    # Public URL of the app (invite links, Stripe redirect URLs).
+    app_base_url: str = Field(default="http://localhost:8000", alias="APP_BASE_URL")
     rate_limit_per_hour: int = Field(default=5, alias="RATE_LIMIT_PER_HOUR")
     max_situation_chars: int = Field(default=4000, alias="MAX_SITUATION_CHARS")
     data_dir: str = Field(default="./data", alias="DATA_DIR")
@@ -126,6 +137,10 @@ class Settings(BaseSettings):
         return p
 
     @property
+    def base_url(self) -> str:
+        return (self.app_base_url or "http://localhost:8000").rstrip("/")
+
+    @property
     def resolved_database_url(self) -> str:
         """SQLAlchemy URL. postgres:// and postgresql:// are pinned to the psycopg 3 driver."""
         url = (self.database_url or "").strip()
@@ -141,7 +156,9 @@ class Settings(BaseSettings):
         provider = self.provider  # unknown LLM_PROVIDER fails at startup in any env
         if not self.is_production:
             return
-        required = [("DEMO_TOKEN", self.demo_token)]
+        required = [("JWT_SECRET", self.jwt_secret)]
+        if self.demo_enabled:
+            required.append(("DEMO_TOKEN", self.demo_token))
         if provider == "groq":
             required.insert(0, ("GROQ_API_KEY", self.groq_api_key))
         else:

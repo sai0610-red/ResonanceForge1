@@ -29,7 +29,9 @@ from app.core.agent_log import agent_timer, configure_logging, request_id_var
 from app.core.config import get_settings
 from app.core.llm import LLMUnavailable, wait_listener
 from app.core.rate_limit import SlidingWindowRateLimiter, client_ip
-from app.tenancy import TenantContext, get_tenant, require_demo_token  # noqa: F401
+from app.routers.auth import auth_limiter  # noqa: F401  (tests reset it)
+from app.routers.auth import router as auth_router
+from app.tenancy import TenantContext, get_tenant, require_demo_token, require_role  # noqa: F401
 from app.graphs.resonance_graph import run_assessment
 from app.rag import service as rag
 from app.models.schemas import AssessRequest, ResonanceReport, ScaffoldCheck
@@ -341,19 +343,12 @@ class VisibilityUpdate(BaseModel):
     is_public: bool
 
 
-def _require_role(tenant: TenantContext, minimum: str) -> None:
-    if not tenant.has_role(minimum):
-        raise HTTPException(
-            status_code=403, detail=f"This action needs the {minimum} role or higher."
-        )
-
-
 @app.patch("/api/assessments/{assessment_id}/visibility")
 def api_set_visibility(
     assessment_id: str, body: VisibilityUpdate, tenant: TenantContext = Depends(get_tenant)
 ):
     """Turn the public share link (/r/{id}) on or off. Admins and owners only."""
-    _require_role(tenant, "admin")
+    require_role(tenant, "admin")
     row = db.set_visibility(assessment_id, org_id=tenant.org_id, is_public=body.is_public)
     if row is None:
         raise HTTPException(status_code=404, detail="Assessment not found")
@@ -363,7 +358,7 @@ def api_set_visibility(
 @app.delete("/api/assessments/{assessment_id}")
 def api_delete_assessment(assessment_id: str, tenant: TenantContext = Depends(get_tenant)):
     """Delete an assessment and its pilot zip (own org only). Admins and owners only."""
-    _require_role(tenant, "admin")
+    require_role(tenant, "admin")
     if not db.delete_assessment(assessment_id, org_id=tenant.org_id):
         raise HTTPException(status_code=404, detail="Assessment not found")
     path = pilot_zip_path(assessment_id)
@@ -492,6 +487,7 @@ def api_assess_stream(
     body: AssessRequest, request: Request, tenant: TenantContext = Depends(get_tenant)
 ):
     """Run assessment with SSE progress events; persist result + pilot zip."""
+    require_role(tenant, "member")
     question = _validated_question(body)
     _ensure_llm_configured()
     _enforce_rate_limit(request)
@@ -701,6 +697,7 @@ def api_assess_stream(
 @app.post("/assess")
 def assess(body: AssessRequest, request: Request, tenant: TenantContext = Depends(get_tenant)):
     """Run the four-agent ResonanceForge assessment (sync; persists + pilot)."""
+    require_role(tenant, "member")
     question = _validated_question(body)
     _ensure_llm_configured()
     _enforce_rate_limit(request)
@@ -775,6 +772,7 @@ async def api_upload_documents(
     Pass that id as `document_set_id` on POST /assess or /api/assessments/stream.
     Only extracted text and chunks are stored; the raw bytes are discarded.
     """
+    require_role(tenant, "member")
     _enforce_upload_rate_limit(request)
     settings = get_settings()
     if len(files) > settings.rag_max_files:
@@ -852,6 +850,8 @@ def index():
     """Serve the single-page UI."""
     return FileResponse(STATIC_DIR / "index.html")
 
+
+app.include_router(auth_router)
 
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
