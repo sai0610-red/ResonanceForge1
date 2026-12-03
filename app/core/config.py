@@ -31,9 +31,15 @@ class Settings(BaseSettings):
     groq_model: str = Field(default="openai/gpt-oss-120b", alias="GROQ_MODEL")
     temperature: float = Field(default=0.2, alias="TEMPERATURE")
     demo_token: str = Field(default="", alias="DEMO_TOKEN")
+    # Local dev convenience: with no DEMO_TOKEN set (and ENV != production), anonymous
+    # requests use the demo workspace, like the pre-SaaS app. Never applies in production.
+    allow_anonymous_demo: bool = Field(default=True, alias="ALLOW_ANONYMOUS_DEMO")
     rate_limit_per_hour: int = Field(default=5, alias="RATE_LIMIT_PER_HOUR")
     max_situation_chars: int = Field(default=4000, alias="MAX_SITUATION_CHARS")
     data_dir: str = Field(default="./data", alias="DATA_DIR")
+    # PostgreSQL in production (postgresql://user:pass@host:5432/db). Empty means a
+    # SQLite file under DATA_DIR, which is what local dev and CI use.
+    database_url: str = Field(default="", alias="DATABASE_URL")
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")
     log_format: str = Field(default="json", alias="LOG_FORMAT")
     env: str = Field(default="development", alias="ENV")
@@ -118,6 +124,17 @@ class Settings(BaseSettings):
         if not p.is_absolute():
             p = ROOT / p
         return p
+
+    @property
+    def resolved_database_url(self) -> str:
+        """SQLAlchemy URL. postgres:// and postgresql:// are pinned to the psycopg 3 driver."""
+        url = (self.database_url or "").strip()
+        if not url:
+            return f"sqlite:///{self.data_path / 'resonanceforge.db'}"
+        for prefix in ("postgres://", "postgresql://"):
+            if url.startswith(prefix):
+                return "postgresql+psycopg://" + url[len(prefix):]
+        return url
 
     def validate_for_startup(self) -> None:
         """Refuse to start in production without required secrets (values never printed)."""
