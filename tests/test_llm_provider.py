@@ -128,6 +128,7 @@ def test_production_bedrock_needs_demo_token_not_groq_key(monkeypatch):
         get_settings().validate_for_startup()
     assert "DEMO_TOKEN" in str(exc.value) and "GROQ_API_KEY" not in str(exc.value)
     monkeypatch.setenv("DEMO_TOKEN", "t")
+    monkeypatch.setenv("JWT_SECRET", "test-jwt-secret")  # required in production since SaaS auth
     get_settings.cache_clear()
     get_settings().validate_for_startup()  # does not raise
 

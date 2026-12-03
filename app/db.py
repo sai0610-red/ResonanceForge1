@@ -16,7 +16,7 @@ import re
 import threading
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timezone  # noqa: F401  (re-exported for tests)
 from pathlib import Path
 from typing import Any, Iterator, Optional
 
