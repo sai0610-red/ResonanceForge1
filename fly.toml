@@ -1,7 +1,12 @@
-# Optional Fly.io config for ResonanceForge. Contains NO secrets.
-# First time: see docs/deploy.md. Later deploys: `fly deploy`
-# Secrets:  fly secrets set GROQ_API_KEY=... DEMO_TOKEN=...
-# Replace the app name placeholder before `fly launch` / `fly deploy`.
+# Optional Fly.io config for ResonanceForge (multi-tenant SaaS). Contains NO secrets.
+# First time: see docs/deploy-saas.md. Later deploys: `fly deploy`
+#
+# Postgres:  fly postgres create  &&  fly postgres attach <pg-app>   (sets DATABASE_URL)
+# Secrets:   fly secrets set GROQ_API_KEY=... JWT_SECRET=... \
+#              STRIPE_SECRET_KEY=... STRIPE_WEBHOOK_SECRET=... \
+#              STRIPE_PRICE_PRO=price_... STRIPE_PRICE_TEAM=price_...
+#            (plus DEMO_TOKEN=... only if you keep DEMO_ENABLED=true)
+# Replace the app name placeholder and APP_BASE_URL before `fly launch` / `fly deploy`.
 
 app = "your-resonanceforge-app-name"
 primary_region = "dfw"
@@ -9,33 +14,42 @@ primary_region = "dfw"
 [build]
   dockerfile = "Dockerfile"
 
+[deploy]
+  # Runs once per release, before new machines take traffic.
+  release_command = "alembic upgrade head"
+
 [env]
   ENV = "production"
+  APP_BASE_URL = "https://your-resonanceforge-app-name.fly.dev"
   DATA_DIR = "/app/data"
   LOG_LEVEL = "INFO"
   LOG_FORMAT = "json"
   GROQ_MODEL = "openai/gpt-oss-120b"
-  RATE_LIMIT_PER_HOUR = "5"
+  RATE_LIMIT_PER_HOUR = "30"
   MAX_SITUATION_CHARS = "4000"
   TRUSTED_PROXY = "true"
   LLM_TIMEOUT_SECONDS = "60"
   LLM_MAX_RETRIES = "2"
+  # The shared demo workspace is off for the hosted SaaS; set true + DEMO_TOKEN to keep it.
+  DEMO_ENABLED = "false"
+  RUN_MIGRATIONS = "false"
 
 [http_service]
   internal_port = 8000
   force_https = true
   auto_stop_machines = "stop"
   auto_start_machines = true
-  min_machines_running = 0
+  min_machines_running = 1
 
   [[http_service.checks]]
-    grace_period = "15s"
+    grace_period = "20s"
     interval = "30s"
     method = "GET"
     path = "/health"
     timeout = "5s"
 
-# SQLite + pilot zips live on this volume. One volume = one machine (single instance).
+# Pilot zips live on this volume (accounts, assessments and billing are in Postgres).
+# Pilot zips are rebuilt from the stored report on demand if a machine loses its volume.
 [[mounts]]
   source = "rf_data"
   destination = "/app/data"

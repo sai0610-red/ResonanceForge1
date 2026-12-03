@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ResonanceForge: sign in</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/saas.css" />
+</head>
+<body class="marketing">
+  <nav class="site-nav">
+    <a class="brand-link" href="/"><span class="brand-mark">◈</span> ResonanceForge</a>
+  </nav>
+  <main class="auth-wrap">
+    <section class="panel auth-card">
+      <h1 class="auth-title" id="authTitle">Sign in</h1>
+      <p class="muted" id="authSub"></p>
+
+      <form id="authForm" novalidate>
+        <div class="field hidden" id="fullNameField">
+          <label class="field-label" for="fullName">Your name</label>
+          <input type="text" id="fullName" autocomplete="name" maxlength="200" />
+        </div>
+        <div class="field hidden" id="orgNameField">
+          <label class="field-label" for="orgName">Workspace name</label>
+          <input type="text" id="orgName" maxlength="200" placeholder="Acme Fabrication" />
+        </div>
+        <div class="field" id="emailField">
+          <label class="field-label" for="email">Work email</label>
+          <input type="email" id="email" autocomplete="email" required maxlength="320" />
+        </div>
+        <div class="field" id="passwordField">
+          <label class="field-label" for="password">Password</label>
+          <input type="password" id="password" autocomplete="current-password" minlength="8" maxlength="256" required />
+          <p class="hint hidden" id="passwordHint">At least 8 characters.</p>
+        </div>
+        <p class="error-message hidden" id="authError" role="alert"></p>
+        <button class="btn btn-primary btn-block" type="submit" id="authSubmit">Sign in</button>
+      </form>
+
+      <p class="auth-switch" id="authSwitch"></p>
+
+      <details class="demo-access" id="demoAccess">
+        <summary>Have a demo token?</summary>
+        <p class="hint">Use the shared demo workspace without an account.</p>
+        <div class="inline-form">
+          <input type="password" id="demoTokenInput" autocomplete="off" spellcheck="false" placeholder="Paste demo token" />
+          <button class="btn btn-ghost btn-sm" type="button" id="demoGo">Open demo</button>
+        </div>
+      </details>
+    </section>
+  </main>
+  <script src="/static/saas.js"></script>
+  <script src="/static/auth.js"></script>
+</body>
+</html>

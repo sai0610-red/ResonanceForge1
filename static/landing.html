@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ResonanceForge: agent readiness for one workflow, in minutes</title>
+  <meta name="description" content="Score one workflow's readiness for AI agents across ACCESS, ADAPT and ADOPT, get a go / no-go verdict, a leadership one-pager and a compile-checked LangGraph pilot." />
+  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/saas.css" />
+</head>
+<body class="marketing">
+  <nav class="site-nav">
+    <a class="brand-link" href="/"><span class="brand-mark">◈</span> ResonanceForge</a>
+    <div class="nav-links">
+      <a href="#how">How it works</a>
+      <a href="#pricing">Pricing</a>
+      <a href="/login" id="navSignIn">Sign in</a>
+      <a class="btn btn-primary btn-sm" href="/signup" id="navCta">Start free</a>
+    </div>
+  </nav>
+
+  <header class="hero">
+    <p class="eyebrow">AI agent readiness, for one workflow at a time</p>
+    <h1>Is this workflow ready for an agent, and what breaks first if you try?</h1>
+    <p class="hero-sub">Describe one workflow and answer a fixed 15-question checklist. You get readiness
+      scores, a go / no-go verdict, a one-page brief for leadership, an agent architecture,
+      and a starter LangGraph pilot packaged as a Docker zip.</p>
+    <div class="hero-ctas">
+      <a class="btn btn-primary" href="/signup">Create a free workspace</a>
+      <a class="btn btn-ghost" href="#pricing">See pricing</a>
+    </div>
+    <p class="hero-note muted">Free plan: 3 assessments a month. No card needed.</p>
+  </header>
+
+  <section class="section" id="dimensions">
+    <h2 class="section-title">Three readiness dimensions, scored by a fixed rubric</h2>
+    <p class="section-sub muted">When all 15 checklist answers are in, the scores come from a deterministic rubric, not from the model.</p>
+    <div class="dim-grid">
+      <article class="dim-card">
+        <h3>ACCESS</h3>
+        <p>Data quality, APIs, and integrations with the systems the workflow already runs on.</p>
+      </article>
+      <article class="dim-card">
+        <h3>ADAPT</h3>
+        <p>Strategy, executive sponsorship, and budget for taking a pilot into production.</p>
+      </article>
+      <article class="dim-card">
+        <h3>ADOPT</h3>
+        <p>Security, observability, human review, evals, and clear ownership once it's live.</p>
+      </article>
+    </div>
+  </section>
+
+  <section class="section" id="how">
+    <h2 class="section-title">How it works</h2>
+    <ol class="how-steps">
+      <li><strong>Diagnostician</strong> scores ACCESS / ADAPT / ADOPT, rates overall readiness Low / Medium / High, and names the top gaps.</li>
+      <li><strong>Architect</strong> proposes agent roles and a flow for that exact workflow, grounded in your uploaded SOPs when you add them, with citations.</li>
+      <li><strong>Code Generator</strong> writes a starter LangGraph scaffold. It's checked with <code>ast.parse</code> and <code>compile</code>, never executed.</li>
+      <li><strong>Critic</strong> lists strengths, risks, and a verdict: Ready for pilot, Needs work, or Not ready.</li>
+    </ol>
+    <div class="deliverables">
+      <div><h3>Readiness report</h3><p>Scores, gaps, architecture, code, and critique, with JSON and Markdown export.</p></div>
+      <div><h3>Leadership one-pager</h3><p>Verdict, cost band, 90-day plan, and what breaks first, behind a share link you control.</p></div>
+      <div><h3>Runnable pilot.zip</h3><p>The LangGraph scaffold with a Dockerfile, compose file, README, and smoke tests.</p></div>
+      <div><h3>Team workspace</h3><p>Roles, invites, workspace history, and API keys for running assessments from your own tools.</p></div>
+    </div>
+    <p class="muted small">The generated code is a starting scaffold, not a production certification.</p>
+  </section>
+
+  <section class="section" id="pricing">
+    <h2 class="section-title">Pricing</h2>
+    <p class="section-sub muted">Monthly plans, billed by Stripe. Upgrade, downgrade, or cancel from the billing portal.</p>
+    <div class="pricing-grid">
+      <article class="price-card">
+        <h3>Free</h3>
+        <p class="price"><span>$0</span>/mo</p>
+        <ul>
+          <li>3 assessments / month</li>
+          <li>1 seat</li>
+          <li>2 grounding documents per assessment</li>
+          <li>Share links, pilot.zip, exports</li>
+        </ul>
+        <a class="btn btn-ghost" href="/signup">Start free</a>
+      </article>
+      <article class="price-card featured">
+        <p class="price-tag">Most teams</p>
+        <h3>Pro</h3>
+        <p class="price"><span>$49</span>/mo</p>
+        <ul>
+          <li>25 assessments / month</li>
+          <li>5 seats with roles and invites</li>
+          <li>5 grounding documents per assessment</li>
+          <li>API keys</li>
+        </ul>
+        <a class="btn btn-primary" href="/signup?plan=pro">Start with Pro</a>
+      </article>
+      <article class="price-card">
+        <h3>Team</h3>
+        <p class="price"><span>$199</span>/mo</p>
+        <ul>
+          <li>150 assessments / month</li>
+          <li>25 seats</li>
+          <li>10 grounding documents per assessment</li>
+          <li>API keys</li>
+        </ul>
+        <a class="btn btn-ghost" href="/signup?plan=team">Start with Team</a>
+      </article>
+    </div>
+    <p class="muted small">Prices in USD. Every plan starts as a free workspace; you upgrade from Settings → Billing.</p>
+  </section>
+
+  <section class="section cta-band">
+    <h2>Run your first workflow through it</h2>
+    <p class="muted">Takes one workflow description and 15 answers.</p>
+    <a class="btn btn-primary" href="/signup">Create a free workspace</a>
+  </section>
+
+  <footer class="footer site-footer">
+    <span>ResonanceForge · MIT License · <a href="https://github.com/sai0610-red/ResonanceForge1">Source on GitHub</a></span>
+  </footer>
+  <script src="/static/saas.js"></script>
+  <script src="/static/landing.js"></script>
+</body>
+</html>

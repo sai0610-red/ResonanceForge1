@@ -18,6 +18,13 @@ VARS = {
     "EFS_ACCESS_POINT_ID": "fsap-123",
     "DEMO_TOKEN_SECRET_ARN": "arn:aws:secretsmanager:us-west-2:123456789012:secret:rf/demo-AbC",
     "GROQ_SECRET_ARN": "arn:aws:secretsmanager:us-west-2:123456789012:secret:rf/groq-DeF",
+    "DATABASE_URL_SECRET_ARN": "arn:aws:secretsmanager:us-west-2:123456789012:secret:rf/db-GhI",
+    "JWT_SECRET_ARN": "arn:aws:secretsmanager:us-west-2:123456789012:secret:rf/jwt-JkL",
+    "STRIPE_SECRET_KEY_ARN": "arn:aws:secretsmanager:us-west-2:123456789012:secret:rf/stripe-MnO",
+    "STRIPE_WEBHOOK_SECRET_ARN": "arn:aws:secretsmanager:us-west-2:123456789012:secret:rf/whsec-PqR",
+    "STRIPE_PRICE_PRO": "price_pro_123",
+    "STRIPE_PRICE_TEAM": "price_team_456",
+    "APP_BASE_URL": "https://rf.example.com",
 }
 
 
@@ -68,3 +75,16 @@ def test_task_role_scoped_to_configured_model():
 def test_docs_say_not_deployed():
     text = (ROOT / "docs" / "deploy-aws.md").read_text()
     assert "not deployed" in text.lower()
+
+
+def test_task_definition_saas_secrets_and_migrations():
+    td = _render(AWS / "task-definition.json")
+    (c,) = td["containerDefinitions"]
+    env = {e["name"]: e["value"] for e in c["environment"]}
+    secrets = {s["name"]: s["valueFrom"] for s in c["secrets"]}
+    saas = {"DATABASE_URL", "JWT_SECRET", "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET"}
+    assert saas <= set(secrets) and not saas & set(env)
+    assert env["RUN_MIGRATIONS"] == "true" and env["APP_BASE_URL"].startswith("https://")
+    policy = _render(AWS / "iam" / "execution-role-secrets-policy.json")
+    readable = set(policy["Statement"][0]["Resource"])
+    assert set(secrets.values()) <= readable

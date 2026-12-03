@@ -65,6 +65,7 @@
   const TOKEN_KEY = "rf_demo_token";
 
   function getToken() {
+    if (window.RF) return window.RF.getDemoToken();
     if (els.demoToken) return (els.demoToken.value || "").trim();
     try {
       return (localStorage.getItem(TOKEN_KEY) || "").trim();
@@ -74,6 +75,8 @@
   }
 
   function authHeaders(extra) {
+    // Session cookie + active workspace (X-Org-Id) or demo token, via saas.js.
+    if (window.RF) return window.RF.headers(extra);
     const headers = Object.assign({}, extra || {});
     const token = getToken();
     if (token) headers["X-Demo-Token"] = token;
@@ -83,7 +86,11 @@
   function httpError(status, detail, retryAfter) {
     let msg;
     if (status === 401) {
-      msg = "Demo token missing or invalid. Paste the demo token in the 'Demo token' field (top right) and try again.";
+      msg = "You're signed out or your session expired. Sign in again (or, in the demo workspace, check the demo token).";
+    } else if (status === 402) {
+      msg = (detail || "Your plan limit is reached.") + " Open Settings → Billing & usage to upgrade.";
+    } else if (status === 403) {
+      msg = detail || "Your role in this workspace doesn't allow that.";
     } else if (status === 429) {
       msg =
         "Rate limit reached for this demo." +
@@ -102,7 +109,8 @@
     let detail = "";
     try {
       const j = await res.json();
-      detail = j && j.detail ? (typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail)) : "";
+      const d = j && j.detail;
+      detail = !d ? "" : typeof d === "string" ? d : d.message || JSON.stringify(d);
     } catch (_) {
       detail = "";
     }
@@ -114,6 +122,20 @@
   let checklistQuestions = [];
   let checklistAnswers = {}; // id -> 1..5
   let lastOnePager = null;
+  let lastIsPublic = false;
+  const shareToggle = document.getElementById("shareToggle");
+  const shareState = document.getElementById("shareState");
+
+  function renderShareState() {
+    if (!shareToggle) return;
+    const role = window.RFWorkspace ? window.RFWorkspace.role() : "admin";
+    const canToggle = role === "admin" || role === "owner";
+    shareToggle.checked = !!lastIsPublic;
+    shareToggle.disabled = !lastAssessmentId || !canToggle;
+    shareState.textContent = lastIsPublic
+      ? "Anyone with the link can read this report."
+      : canToggle ? "Private: only this workspace can see it." : "Private. Admins can turn on a public link.";
+  }
 
   function setHidden(el, hidden) {
     if (!el) return;
@@ -254,7 +276,9 @@
       return;
     }
     const url = window.location.origin + "/r/" + id;
-    els.shareHint.textContent = "Share link: " + url;
+    els.shareHint.textContent = lastIsPublic
+      ? "Share link: " + url
+      : "Share link (works once Public share link is on): " + url;
     setHidden(els.shareHint, false);
   }
 
@@ -652,7 +676,10 @@
       }
 
       hideProgress(true);
+      lastIsPublic = !!(window.RF && window.RF.me && window.RF.me.kind === "demo");
       renderReport(result.report, result.id);
+      renderShareState();
+      window.dispatchEvent(new Event("rf:usage-changed"));
       await loadHistory();
       highlightHistory(result.id);
     } catch (err) {
@@ -696,7 +723,7 @@
       if (res.status === 401) {
         clearList(els.historyList);
         setHidden(els.historyEmpty, false);
-        els.historyEmpty.textContent = "Enter the demo token (top right) to load history.";
+        els.historyEmpty.textContent = "Sign in to load this workspace's history.";
         return;
       }
       if (!res.ok) throw new Error("history " + res.status);
@@ -762,9 +789,11 @@
       const data = await res.json();
       highlightHistory(id);
       lastOnePager = data.one_pager || null;
+      lastIsPublic = !!data.is_public;
       if (data.status === "completed" && data.report) {
         hideProgress(true);
         renderReport(data.report, data.id);
+        renderShareState();
       } else if (data.status === "failed") {
         showError(data.error || "Assessment failed");
       } else {
@@ -797,6 +826,11 @@
       return;
     }
     const url = window.location.origin + "/r/" + lastAssessmentId;
+    if (!lastIsPublic) {
+      setShareHint(lastAssessmentId);
+      showError("This report is private. Turn on 'Public share link' first, then copy the link.");
+      return;
+    }
     try {
       await navigator.clipboard.writeText(url);
       els.shareLinkBtn.textContent = "Copied!";
@@ -857,24 +891,38 @@
     });
   }
 
-  if (els.demoToken) {
-    try {
-      els.demoToken.value = localStorage.getItem(TOKEN_KEY) || "";
-    } catch (_) {
-      els.demoToken.value = "";
-    }
-    els.demoToken.addEventListener("change", () => {
+  if (shareToggle) {
+    shareToggle.addEventListener("change", async () => {
+      if (!lastAssessmentId) return;
+      const want = shareToggle.checked;
       try {
-        const v = (els.demoToken.value || "").trim();
-        if (v) localStorage.setItem(TOKEN_KEY, v);
-        else localStorage.removeItem(TOKEN_KEY);
-      } catch (_) {
-        /* storage unavailable */
+        const res = await fetch("/api/assessments/" + encodeURIComponent(lastAssessmentId) + "/visibility", {
+          method: "PATCH",
+          headers: authHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ is_public: want }),
+        });
+        if (!res.ok) throw await errorFromResponse(res);
+        lastIsPublic = (await res.json()).is_public;
+        hideError();
+      } catch (err) {
+        showError(err && err.message ? err.message : String(err));
       }
-      loadHistory();
+      renderShareState();
+      setShareHint(lastAssessmentId);
     });
   }
 
+  window.addEventListener("rf:org-changed", () => {
+    lastReport = null;
+    lastIsPublic = false;
+    setShareHint(null);
+    renderShareState();
+    hideError();
+    setHidden(els.resultsPanel, true);
+    setHidden(els.emptyPanel, false);
+    loadHistory();
+  });
+
   loadChecklist();
-  loadHistory();
+  (window.RFWorkspace ? window.RFWorkspace.ready : Promise.resolve()).then(loadHistory);
 })();
