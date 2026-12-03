@@ -34,6 +34,8 @@ RUN useradd --create-home --uid 10001 --shell /usr/sbin/nologin appuser \
 
 COPY --from=builder /opt/venv /opt/venv
 COPY app ./app
+COPY alembic ./alembic
+COPY alembic.ini ./alembic.ini
 COPY static ./static
 COPY docker-entrypoint.sh /docker-entrypoint.sh
 

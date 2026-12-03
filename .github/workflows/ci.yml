@@ -33,3 +33,39 @@ jobs:
           name: eval-summary
           path: evals/results/
           if-no-files-found: ignore
+
+  # Same multi-tenant tests against a real PostgreSQL 16 (migrations + isolation).
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: rf
+          POSTGRES_PASSWORD: rf
+          POSTGRES_DB: rf_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U rf -d rf_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      GROQ_API_KEY: ""
+      DEMO_TOKEN: ""
+      RF_TEST_DATABASE_URL: postgresql://rf:rf@localhost:5432/rf_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install dependencies
+        run: python -m pip install --upgrade pip && pip install -r requirements-dev.txt
+      - name: Alembic upgrade / downgrade / upgrade (CLI)
+        env:
+          DATABASE_URL: postgresql://rf:rf@localhost:5432/rf_test
+        run: alembic upgrade head && alembic downgrade base && alembic upgrade head && alembic downgrade base
+      - name: Multi-tenant tests on PostgreSQL
+        run: python -m pytest tests/test_multitenant_db.py -q

@@ -81,7 +81,9 @@ def main(argv: list[str] | None = None) -> int:
         from app import db
 
         db.ensure_db()
+        # The CLI has no login; its runs land in the demo workspace (public share link).
         assessment_id = db.create_assessment(
+            org_id=db.get_or_create_demo_org()["id"],
             question=str(question).strip(),
             status="running",
             **intake,

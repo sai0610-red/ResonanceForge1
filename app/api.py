@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextvars
-import hmac
 import json
 import logging
 import queue
@@ -15,10 +14,11 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, AsyncIterator, Generator, Optional
 
-from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 
 from app import db
 from app.agents.architect import run_architect
@@ -29,6 +29,7 @@ from app.core.agent_log import agent_timer, configure_logging, request_id_var
 from app.core.config import get_settings
 from app.core.llm import LLMUnavailable, wait_listener
 from app.core.rate_limit import SlidingWindowRateLimiter, client_ip
+from app.tenancy import TenantContext, get_tenant, require_demo_token  # noqa: F401
 from app.graphs.resonance_graph import run_assessment
 from app.rag import service as rag
 from app.models.schemas import AssessRequest, ResonanceReport, ScaffoldCheck
@@ -116,25 +117,12 @@ if _cors_origins:
         CORSMiddleware,
         allow_origins=_cors_origins,
         allow_credentials=False,
-        allow_methods=["GET", "POST", "OPTIONS"],
-        allow_headers=["Content-Type", "X-Demo-Token", "X-Request-ID"],
+        allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=[
+            "Content-Type", "Authorization", "X-API-Key", "X-Org-Id", "X-Demo-Token", "X-Request-ID"
+        ],
         expose_headers=["X-Request-ID", "X-Assessment-Id", "Retry-After"],
     )
-
-
-def require_demo_token(
-    x_demo_token: Optional[str] = Header(default=None, alias="X-Demo-Token"),
-) -> None:
-    """When DEMO_TOKEN is set, require a matching X-Demo-Token header (401 otherwise)."""
-    expected = get_settings().demo_token
-    if not expected:
-        return
-    provided = x_demo_token or ""
-    if not hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8")):
-        raise HTTPException(
-            status_code=401,
-            detail="Missing or invalid demo token. Send it in the X-Demo-Token header.",
-        )
 
 
 def _client_ip(request: Request) -> str:
@@ -157,10 +145,10 @@ def _enforce_rate_limit(request: Request) -> None:
         )
 
 
-def _load_grounding(body: AssessRequest) -> rag.Grounding:
-    """422 for an unknown document_set_id, before the assessment row or any LLM call."""
+def _load_grounding(body: AssessRequest, tenant: TenantContext) -> rag.Grounding:
+    """422 for an unknown (or another org's) document_set_id, before any row or LLM call."""
     try:
-        return rag.load(body.document_set_id)
+        return rag.load(body.document_set_id, org_id=tenant.org_id)
     except rag.DocumentError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -250,6 +238,7 @@ def _finalize_report(
     assessment_id: str,
     report: ResonanceReport,
     *,
+    org_id: str,
     primary_systems: Optional[str] = None,
 ) -> ResonanceReport:
     """Attach scaffold compile-check + runnable pilot zip, then persist."""
@@ -257,7 +246,7 @@ def _finalize_report(
     report = attach_pilot(
         assessment_id, report, primary_systems=primary_systems
     )
-    db.save_report(assessment_id, report)
+    db.save_report(assessment_id, report, org_id=org_id)
     return report
 
 
@@ -306,17 +295,17 @@ def api_checklist():
     return {"questions": get_checklist_payload()}
 
 
-@app.get("/api/assessments", dependencies=[Depends(require_demo_token)])
-def api_list_assessments(limit: int = 50):
-    """List recent assessment summaries."""
+@app.get("/api/assessments")
+def api_list_assessments(limit: int = 50, tenant: TenantContext = Depends(get_tenant)):
+    """List recent assessment summaries for the caller's organization."""
     limit = max(1, min(limit, 200))
-    return db.list_assessments(limit=limit)
+    return db.list_assessments(org_id=tenant.org_id, limit=limit)
 
 
-@app.get("/api/assessments/{assessment_id}", dependencies=[Depends(require_demo_token)])
-def api_get_assessment(assessment_id: str):
-    """Full assessment record, including report when completed."""
-    row = db.get_by_id(assessment_id)
+@app.get("/api/assessments/{assessment_id}")
+def api_get_assessment(assessment_id: str, tenant: TenantContext = Depends(get_tenant)):
+    """Full assessment record, including report when completed (own org only)."""
+    row = db.get_by_id(assessment_id, org_id=tenant.org_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Assessment not found")
     return {
@@ -335,6 +324,7 @@ def api_get_assessment(assessment_id: str):
         "report": _report_with_scaffold_check(row.get("report")),
         "error": row.get("error"),
         "share_token": row.get("share_token"),
+        "is_public": row.get("is_public"),
         "document_set_id": row.get("document_set_id"),
         "one_pager": (
             one_pager_sections(
@@ -347,17 +337,49 @@ def api_get_assessment(assessment_id: str):
     }
 
 
-@app.get(
-    "/api/assessments/{assessment_id}/pilot.zip",
-    dependencies=[Depends(require_demo_token)],
-)
-def api_download_pilot(assessment_id: str):
+class VisibilityUpdate(BaseModel):
+    is_public: bool
+
+
+def _require_role(tenant: TenantContext, minimum: str) -> None:
+    if not tenant.has_role(minimum):
+        raise HTTPException(
+            status_code=403, detail=f"This action needs the {minimum} role or higher."
+        )
+
+
+@app.patch("/api/assessments/{assessment_id}/visibility")
+def api_set_visibility(
+    assessment_id: str, body: VisibilityUpdate, tenant: TenantContext = Depends(get_tenant)
+):
+    """Turn the public share link (/r/{id}) on or off. Admins and owners only."""
+    _require_role(tenant, "admin")
+    row = db.set_visibility(assessment_id, org_id=tenant.org_id, is_public=body.is_public)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Assessment not found")
+    return {"id": row["id"], "is_public": row["is_public"]}
+
+
+@app.delete("/api/assessments/{assessment_id}")
+def api_delete_assessment(assessment_id: str, tenant: TenantContext = Depends(get_tenant)):
+    """Delete an assessment and its pilot zip (own org only). Admins and owners only."""
+    _require_role(tenant, "admin")
+    if not db.delete_assessment(assessment_id, org_id=tenant.org_id):
+        raise HTTPException(status_code=404, detail="Assessment not found")
+    path = pilot_zip_path(assessment_id)
+    if path.is_file():
+        path.unlink()
+    return {"id": assessment_id, "deleted": True}
+
+
+@app.get("/api/assessments/{assessment_id}/pilot.zip")
+def api_download_pilot(assessment_id: str, tenant: TenantContext = Depends(get_tenant)):
     """Download the runnable Docker pilot zip for an assessment.
 
-    The id must exist in SQLite; the zip path is derived from the stored id,
-    never from raw user input.
+    The id must exist in the caller's org; the zip path is derived from the stored
+    id, never from raw user input.
     """
-    row = db.get_by_id(assessment_id)
+    row = db.get_by_id(assessment_id, org_id=tenant.org_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Pilot package not found")
     assessment_id = row["id"]
@@ -372,7 +394,7 @@ def api_download_pilot(assessment_id: str):
             report,
             primary_systems=row.get("primary_systems"),
         )
-        db.save_report(assessment_id, report)
+        db.save_report(assessment_id, report, org_id=tenant.org_id)
         path = pilot_zip_path(assessment_id)
         if not path.is_file():
             raise HTTPException(status_code=404, detail="Pilot package not found")
@@ -385,8 +407,8 @@ def api_download_pilot(assessment_id: str):
 
 @app.get("/api/reports/{assessment_id}")
 def api_public_report(assessment_id: str):
-    """Public JSON for share page — completed assessments only."""
-    row = db.get_by_id(assessment_id)
+    """Public JSON for share page: completed assessments marked public only."""
+    row = db.get_public_assessment(assessment_id)
     if row is None or row.get("status") != "completed" or not row.get("report"):
         raise HTTPException(status_code=404, detail="Report not found")
     report = ResonanceReport.model_validate(row["report"])
@@ -465,17 +487,22 @@ def _run_agent_streaming(
         return future.result()
 
 
-@app.post("/api/assessments/stream", dependencies=[Depends(require_demo_token)])
-def api_assess_stream(body: AssessRequest, request: Request):
+@app.post("/api/assessments/stream")
+def api_assess_stream(
+    body: AssessRequest, request: Request, tenant: TenantContext = Depends(get_tenant)
+):
     """Run assessment with SSE progress events; persist result + pilot zip."""
     question = _validated_question(body)
     _ensure_llm_configured()
     _enforce_rate_limit(request)
     intake = _intake_from_body(body)
     checklist = _checklist_from_body(body)
-    grounding = _load_grounding(body)
+    grounding = _load_grounding(body, tenant)
 
     assessment_id = db.create_assessment(
+        org_id=tenant.org_id,
+        created_by=tenant.user_id,
+        is_public=tenant.is_demo,
         question=question,
         status="running",
         checklist=checklist,
@@ -636,6 +663,7 @@ def api_assess_stream(body: AssessRequest, request: Request):
             report = _finalize_report(
                 assessment_id,
                 report,
+                org_id=tenant.org_id,
                 primary_systems=intake.get("primary_systems"),
             )
             yield _sse(
@@ -652,7 +680,9 @@ def api_assess_stream(body: AssessRequest, request: Request):
             mapped = _map_assessment_error(exc)
             message = mapped.detail if isinstance(mapped.detail, str) else "Assessment failed"
             try:
-                db.update_status(assessment_id, "failed", error=exc.__class__.__name__)
+                db.update_status(
+                    assessment_id, "failed", error=exc.__class__.__name__, org_id=tenant.org_id
+                )
             except Exception:
                 pass
             yield _sse("error", {"detail": message, "id": assessment_id})
@@ -668,17 +698,20 @@ def api_assess_stream(body: AssessRequest, request: Request):
     )
 
 
-@app.post("/assess", dependencies=[Depends(require_demo_token)])
-def assess(body: AssessRequest, request: Request):
+@app.post("/assess")
+def assess(body: AssessRequest, request: Request, tenant: TenantContext = Depends(get_tenant)):
     """Run the four-agent ResonanceForge assessment (sync; persists + pilot)."""
     question = _validated_question(body)
     _ensure_llm_configured()
     _enforce_rate_limit(request)
     intake = _intake_from_body(body)
     checklist = _checklist_from_body(body)
-    grounding = _load_grounding(body)
+    grounding = _load_grounding(body, tenant)
 
     assessment_id = db.create_assessment(
+        org_id=tenant.org_id,
+        created_by=tenant.user_id,
+        is_public=tenant.is_demo,
         question=question,
         status="running",
         checklist=checklist,
@@ -697,6 +730,7 @@ def assess(body: AssessRequest, request: Request):
         report = _finalize_report(
             assessment_id,
             report,
+            org_id=tenant.org_id,
             primary_systems=intake.get("primary_systems"),
         )
         payload = report.model_dump()
@@ -707,11 +741,14 @@ def assess(body: AssessRequest, request: Request):
         response.headers["X-Assessment-Id"] = assessment_id
         return response
     except HTTPException:
-        db.update_status(assessment_id, "failed", error="HTTPException")
+        db.update_status(assessment_id, "failed", error="HTTPException", org_id=tenant.org_id)
         raise
     except Exception as exc:
         db.update_status(
-            assessment_id, "failed", error=str(exc) or exc.__class__.__name__
+            assessment_id,
+            "failed",
+            error=str(exc) or exc.__class__.__name__,
+            org_id=tenant.org_id,
         )
         raise _map_assessment_error(exc) from exc
 
@@ -727,8 +764,12 @@ def _enforce_upload_rate_limit(request: Request) -> None:
         )
 
 
-@app.post("/api/documents", dependencies=[Depends(require_demo_token)])
-async def api_upload_documents(request: Request, files: list[UploadFile] = File(...)):
+@app.post("/api/documents")
+async def api_upload_documents(
+    request: Request,
+    files: list[UploadFile] = File(...),
+    tenant: TenantContext = Depends(get_tenant),
+):
     """Upload customer docs (txt / md / pdf) for grounding. Returns a document_set_id.
 
     Pass that id as `document_set_id` on POST /assess or /api/assessments/stream.
@@ -749,7 +790,7 @@ async def api_upload_documents(request: Request, files: list[UploadFile] = File(
         await upload.close()
         payload.append((upload.filename or "document", data))
     try:
-        record = rag.ingest(payload)
+        record = rag.ingest(payload, org_id=tenant.org_id)
     except rag.DocumentError as exc:
         raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
     logger.info(
@@ -761,10 +802,10 @@ async def api_upload_documents(request: Request, files: list[UploadFile] = File(
     return {"document_set_id": record["id"], **record}
 
 
-@app.get("/api/documents/{set_id}", dependencies=[Depends(require_demo_token)])
-def api_get_documents(set_id: str):
-    """Metadata for an uploaded set (labels, filenames, sizes, chunk counts)."""
-    record = db.get_document_set(set_id)
+@app.get("/api/documents/{set_id}")
+def api_get_documents(set_id: str, tenant: TenantContext = Depends(get_tenant)):
+    """Metadata for an uploaded set (labels, filenames, sizes, chunk counts); own org only."""
+    record = db.get_document_set(set_id, org_id=tenant.org_id)
     if record is None:
         raise HTTPException(status_code=404, detail="Document set not found")
     return {
@@ -799,8 +840,8 @@ def assess_get_hint(unused: str):
 
 @app.get("/r/{assessment_id}")
 def share_report_page(assessment_id: str):
-    """Serve shareable read-only report page."""
-    row = db.get_by_id(assessment_id)
+    """Serve shareable read-only report page (public assessments only)."""
+    row = db.get_public_assessment(assessment_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Assessment not found")
     return FileResponse(STATIC_DIR / "report.html")

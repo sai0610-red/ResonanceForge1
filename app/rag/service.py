@@ -14,8 +14,8 @@ from app.rag.retrieval import Hit, IndexedChunk, Retriever, build_query, format_
 from app.rubric.checklist import answers_from_checklist_list, is_checklist_complete
 
 
-def ingest(files: Sequence[tuple[str, bytes]]) -> dict[str, Any]:
-    """Validate, extract, chunk and store uploaded files as one document set.
+def ingest(files: Sequence[tuple[str, bytes]], *, org_id: str) -> dict[str, Any]:
+    """Validate, extract, chunk and store uploaded files as one document set owned by org_id.
 
     `files` is (original_filename, bytes). Raises DocumentError (status 413/415/422).
     """
@@ -45,7 +45,7 @@ def ingest(files: Sequence[tuple[str, bytes]]) -> dict[str, Any]:
             )
         chunks = chunk_text(text, settings.rag_chunk_chars, settings.rag_chunk_overlap)
         docs.append({"filename": name, "text": text, "chunks": [c.text for c in chunks]})
-    return db.create_document_set(docs)
+    return db.create_document_set(docs, org_id=org_id)
 
 
 @dataclass
@@ -63,11 +63,11 @@ class Grounding:
         return self.retriever is not None and len(self.retriever) > 0
 
 
-def load(document_set_id: Optional[str]) -> Grounding:
-    """Build a retriever for a stored set. Unknown id raises DocumentError(404)."""
+def load(document_set_id: Optional[str], *, org_id: str) -> Grounding:
+    """Build a retriever for a set owned by org_id. Unknown (or other org's) id: DocumentError(404)."""
     if not document_set_id:
         return Grounding()
-    record = db.get_document_set(document_set_id)
+    record = db.get_document_set(document_set_id, org_id=org_id)
     if record is None:
         raise DocumentError("document_set_id not found", status=404)
     items: list[IndexedChunk] = []

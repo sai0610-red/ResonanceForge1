@@ -9,3 +9,6 @@ langchain-groq==0.3.8
 langchain-core==0.3.86
 pypdf==7.1.1
 python-multipart==0.0.34
+SQLAlchemy==2.0.58
+alembic==1.20.1
+psycopg[binary]==3.3.9
