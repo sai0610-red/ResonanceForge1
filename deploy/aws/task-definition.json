@@ -24,7 +24,12 @@
         {"name": "LOG_LEVEL", "value": "INFO"},
         {"name": "TRUSTED_PROXY", "value": "true"},
         {"name": "TRUSTED_PROXY_HOP", "value": "last"},
-        {"name": "RATE_LIMIT_PER_HOUR", "value": "5"}
+        {"name": "RATE_LIMIT_PER_HOUR", "value": "30"},
+        {"name": "APP_BASE_URL", "value": "${APP_BASE_URL}"},
+        {"name": "STRIPE_PRICE_PRO", "value": "${STRIPE_PRICE_PRO}"},
+        {"name": "STRIPE_PRICE_TEAM", "value": "${STRIPE_PRICE_TEAM}"},
+        {"name": "DEMO_ENABLED", "value": "true"},
+        {"name": "RUN_MIGRATIONS", "value": "true"}
       ],
       "secrets": [
         {
@@ -34,6 +39,22 @@
         {
           "name": "GROQ_API_KEY",
           "valueFrom": "${GROQ_SECRET_ARN}"
+        },
+        {
+          "name": "DATABASE_URL",
+          "valueFrom": "${DATABASE_URL_SECRET_ARN}"
+        },
+        {
+          "name": "JWT_SECRET",
+          "valueFrom": "${JWT_SECRET_ARN}"
+        },
+        {
+          "name": "STRIPE_SECRET_KEY",
+          "valueFrom": "${STRIPE_SECRET_KEY_ARN}"
+        },
+        {
+          "name": "STRIPE_WEBHOOK_SECRET",
+          "valueFrom": "${STRIPE_WEBHOOK_SECRET_ARN}"
         }
       ],
       "mountPoints": [{"sourceVolume": "data", "containerPath": "/app/data", "readOnly": false}],

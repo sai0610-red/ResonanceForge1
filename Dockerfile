@@ -1,5 +1,6 @@
 # Slim, multi-stage image. The runtime user is non-root (uid 10001).
 # The entrypoint is root only long enough to chown the data volume, then drops privileges.
+# Set RUN_MIGRATIONS=true to run `alembic upgrade head` (as appuser) before the server starts.
 
 FROM python:3.11-slim AS builder
 
@@ -27,6 +28,7 @@ WORKDIR /app
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     DATA_DIR=/app/data \
+    RUN_MIGRATIONS=false \
     PATH="/opt/venv/bin:$PATH"
 
 RUN useradd --create-home --uid 10001 --shell /usr/sbin/nologin appuser \

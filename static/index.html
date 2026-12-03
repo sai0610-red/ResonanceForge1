@@ -3,11 +3,35 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ResonanceForge — Multi-Agent AI Readiness</title>
+  <title>ResonanceForge: workspace</title>
   <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/saas.css" />
 </head>
 <body>
-  <div class="demo-banner" role="note">Demo. Generated code is a scaffold. Not a production certification.</div>
+  <div class="demo-banner hidden" role="note" id="demoBanner">Shared demo workspace. Runs here are visible to anyone with the demo token. <a href="/signup">Create your own workspace</a>.</div>
+  <div class="workspace-bar" id="workspaceBar">
+    <a class="brand-link" href="/"><span class="brand-mark">◈</span> ResonanceForge</a>
+    <div class="ws-org">
+      <label class="sr-only" for="orgSwitcher">Workspace</label>
+      <select id="orgSwitcher" aria-label="Workspace"></select>
+      <span class="badge plan-badge" id="planBadge">—</span>
+    </div>
+    <div class="ws-usage" id="usageBox" title="Assessments used this calendar month (UTC)">
+      <span class="usage-text" id="usageText">— / — assessments this month</span>
+      <div class="usage-track"><div class="usage-fill" id="usageFill"></div></div>
+    </div>
+    <div class="ws-actions">
+      <div class="token-field hidden" id="demoTokenField">
+        <label class="field-label" for="demoToken">Demo token</label>
+        <input type="password" id="demoToken" autocomplete="off" spellcheck="false" placeholder="Paste demo token" />
+      </div>
+      <button type="button" class="btn btn-ghost btn-sm hidden" id="settingsBtn">Settings</button>
+      <span class="muted small" id="userEmail"></span>
+      <button type="button" class="btn btn-ghost btn-sm hidden" id="signOutBtn">Sign out</button>
+      <a class="btn btn-primary btn-sm hidden" id="signInLink" href="/login">Sign in</a>
+    </div>
+  </div>
+  <div class="billing-alert hidden" id="billingAlert" role="status"></div>
   <div class="app-shell layout">
     <aside class="history-sidebar panel" id="historyPanel">
       <h2 class="panel-title">History</h2>
@@ -23,11 +47,6 @@
             <h1 class="wordmark">ResonanceForge</h1>
             <p class="tagline">Situation → leadership-ready readiness report, architecture, and starter LangGraph — shareable with a VP.</p>
           </div>
-        </div>
-        <div class="token-field">
-          <label class="field-label" for="demoToken">Demo token</label>
-          <input type="password" id="demoToken" autocomplete="off" spellcheck="false" placeholder="Paste demo token" />
-          <span class="token-hint muted">Saved in this browser only</span>
         </div>
       </header>
 
@@ -95,7 +114,7 @@
           <div class="field">
             <label class="field-label" for="docFiles">Customer documents (optional)</label>
             <input type="file" id="docFiles" multiple accept=".txt,.md,.markdown,.pdf,text/plain,text/markdown,application/pdf" />
-            <p class="hint">SOPs, system notes, policies. Up to 5 files (.txt, .md, .pdf, 2 MB each). Used to ground the architecture and cite passages. Leave empty to run without them.</p>
+            <p class="hint">SOPs, system notes, policies. Up to <span id="docLimit">5</span> files (.txt, .md, .pdf, 2 MB each). Used to ground the architecture and cite passages. Leave empty to run without them.</p>
           </div>
 
           <div class="checklist-section" id="checklistSection">
@@ -141,6 +160,13 @@
               <button type="button" class="btn btn-ghost" id="downloadMdBtn">Download Markdown</button>
               <button type="button" class="btn btn-primary btn-sm" id="downloadPilotBtn">Download runnable pilot (Docker)</button>
             </div>
+          </div>
+          <div class="share-row">
+            <label class="switch" title="Anyone with the link can read the report when this is on">
+              <input type="checkbox" id="shareToggle" />
+              <span>Public share link</span>
+            </label>
+            <span class="muted small" id="shareState"></span>
           </div>
           <p class="share-hint muted hidden" id="shareHint"></p>
 
@@ -232,11 +258,75 @@
       </main>
 
       <footer class="footer">
-        <span>ResonanceForge · Phase 1 · MIT License · Leadership-ready AI readiness reports</span>
+        <span>ResonanceForge · MIT License · Generated code is a starting scaffold, not a production certification.</span>
       </footer>
     </div>
   </div>
+  <div class="modal hidden" id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="modal-card panel">
+      <div class="modal-head">
+        <h2 class="panel-title" id="settingsTitle">Workspace settings</h2>
+        <button type="button" class="btn btn-ghost btn-sm" id="settingsClose" aria-label="Close">✕</button>
+      </div>
+      <div class="tabs" role="tablist">
+        <button type="button" class="tab active" data-tab="team" role="tab">Team &amp; invites</button>
+        <button type="button" class="tab" data-tab="keys" role="tab">API keys</button>
+        <button type="button" class="tab" data-tab="billing" role="tab">Billing &amp; usage</button>
+      </div>
+      <p class="error-message hidden" id="settingsError" role="alert"></p>
+
+      <section class="tab-panel" data-panel="team">
+        <form class="inline-form" id="inviteForm">
+          <input type="email" id="inviteEmail" placeholder="teammate@company.com" required maxlength="320" />
+          <select id="inviteRole">
+            <option value="member">Member</option>
+            <option value="viewer">Viewer</option>
+            <option value="admin">Admin</option>
+            <option value="owner">Owner</option>
+          </select>
+          <button class="btn btn-primary btn-sm" type="submit">Invite</button>
+        </form>
+        <div class="invite-link hidden" id="inviteLinkBox">
+          <p class="hint">Email delivery isn't set up yet. Send this link to your teammate (shown once):</p>
+          <div class="copy-row"><input type="text" id="inviteLink" readonly /><button type="button" class="btn btn-ghost btn-sm" id="copyInvite">Copy</button></div>
+        </div>
+        <p class="muted small" id="seatText"></p>
+        <h3 class="sub-title">Members</h3>
+        <table class="data-table"><tbody id="membersBody"></tbody></table>
+        <h3 class="sub-title">Pending invites</h3>
+        <table class="data-table"><tbody id="invitesBody"></tbody></table>
+      </section>
+
+      <section class="tab-panel hidden" data-panel="keys">
+        <p class="hint">Keys act with the member role in this workspace only: they can run assessments, upload documents and read results. Send as <code>X-API-Key</code>.</p>
+        <form class="inline-form" id="keyForm">
+          <input type="text" id="keyName" placeholder="Key name, e.g. CI" maxlength="100" />
+          <button class="btn btn-primary btn-sm" type="submit">Create key</button>
+        </form>
+        <table class="data-table"><tbody id="keysBody"></tbody></table>
+      </section>
+
+      <section class="tab-panel hidden" data-panel="billing">
+        <div class="billing-summary" id="billingSummary"></div>
+        <div class="pricing-grid compact" id="planCards"></div>
+        <button type="button" class="btn btn-ghost btn-sm hidden" id="portalBtn">Manage billing</button>
+        <p class="muted small" id="billingNote"></p>
+      </section>
+    </div>
+  </div>
+
+  <div class="modal hidden" id="keyModal" role="dialog" aria-modal="true" aria-labelledby="keyModalTitle">
+    <div class="modal-card panel narrow">
+      <h2 class="panel-title" id="keyModalTitle">Copy your API key now</h2>
+      <p class="hint">This is the only time it's shown. We store a hash, not the key.</p>
+      <div class="copy-row"><input type="text" id="newKeyValue" readonly /><button type="button" class="btn btn-primary btn-sm" id="copyKey">Copy</button></div>
+      <button type="button" class="btn btn-ghost btn-sm" id="keyModalDone">Done</button>
+    </div>
+  </div>
+
+  <script src="/static/saas.js"></script>
   <script src="/static/evidence.js"></script>
+  <script src="/static/workspace.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

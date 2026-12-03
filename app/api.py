@@ -857,9 +857,23 @@ def share_report_page(assessment_id: str):
 
 
 @app.get("/")
-def index():
-    """Serve the single-page UI."""
+def landing():
+    """Public landing + pricing page."""
+    return FileResponse(STATIC_DIR / "landing.html")
+
+
+@app.get("/app")
+def workspace_app():
+    """Authenticated workspace (redirects to /login client-side when signed out)."""
     return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/login")
+@app.get("/signup")
+@app.get("/invite")
+def auth_page():
+    """Sign in, sign up and accept-invite flows (one page; mode comes from the path)."""
+    return FileResponse(STATIC_DIR / "auth.html")
 
 
 app.include_router(auth_router)

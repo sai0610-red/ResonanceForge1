@@ -68,4 +68,4 @@ jobs:
           DATABASE_URL: postgresql://rf:rf@localhost:5432/rf_test
         run: alembic upgrade head && alembic downgrade base && alembic upgrade head && alembic downgrade base
       - name: Multi-tenant, auth and billing tests on PostgreSQL
-        run: python -m pytest tests/test_multitenant_db.py tests/test_auth_orgs.py tests/test_billing.py -q
+        run: python -m pytest tests/test_multitenant_db.py tests/test_auth_orgs.py tests/test_billing.py tests/test_saas_e2e.py -q

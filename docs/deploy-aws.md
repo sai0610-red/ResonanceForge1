@@ -14,8 +14,10 @@ flowchart LR
     ALB --> Task["ECS Fargate task (1)<br/>repo Dockerfile, uid 10001"]
     Task -->|LLM_PROVIDER=bedrock| BR["Amazon Bedrock<br/>Converse API"]
     Task -->|LLM_PROVIDER=groq| Groq["Groq API"]
-    Task --> EFS[("EFS access point<br/>/app/data: SQLite + pilots")]
-    SM["Secrets Manager<br/>DEMO_TOKEN, GROQ_API_KEY"] -.->|at task start| Task
+    Task --> RDS[("RDS PostgreSQL 16<br/>orgs, users, assessments, billing")]
+    Task --> EFS[("EFS access point<br/>/app/data: pilot zips")]
+    SM["Secrets Manager<br/>DATABASE_URL, JWT_SECRET, STRIPE_*,<br/>GROQ_API_KEY, DEMO_TOKEN"] -.->|at task start| Task
+    Stripe["Stripe"] -->|POST /api/webhooks/stripe| ALB
     Task --> CW["CloudWatch Logs<br/>/ecs/resonanceforge (JSON lines)"]
 ```
 
@@ -34,8 +36,12 @@ The app pieces this depends on:
 - `TRUSTED_PROXY=true` with `TRUSTED_PROXY_HOP=last`. The ALB *appends* the client
   address to `X-Forwarded-For`, so only the right-most entry can be trusted. The
   Fly/Railway setting (`first`) would let a client spoof the rate-limit key.
-- `ENV=production` refuses to start without `DEMO_TOKEN`, plus `GROQ_API_KEY` for
-  Groq or `BEDROCK_MODEL_ID` / `AWS_REGION` for Bedrock.
+- `ENV=production` refuses to start without `JWT_SECRET`, plus `DEMO_TOKEN` while
+  `DEMO_ENABLED=true`, and `GROQ_API_KEY` for Groq or `BEDROCK_MODEL_ID` /
+  `AWS_REGION` for Bedrock.
+- `DATABASE_URL` points at RDS PostgreSQL. `RUN_MIGRATIONS=true` runs
+  `alembic upgrade head` in the entrypoint (under a Postgres advisory lock in the
+  app), so a new task migrates the schema before it serves traffic.
 
 ## Before you start
 
@@ -55,6 +61,7 @@ export IMAGE_TAG=$(git rev-parse --short HEAD)
 export VPC_ID=vpc-...                # yours
 export PUBLIC_SUBNETS="subnet-a subnet-b"
 export PRIVATE_SUBNETS="subnet-c subnet-d"
+export RDS_SG=sg-...                 # allows 5432 from the task security group only
 ```
 
 ## 1. Image (ECR)
@@ -85,6 +92,40 @@ read -rs GROQ_KEY && export GROQ_SECRET_ARN=$(aws secretsmanager create-secret \
 
 With `LLM_PROVIDER=bedrock` you can skip the Groq secret. Remove it from the task
 definition in step 6.
+
+### 2b. Database (RDS PostgreSQL) and SaaS secrets
+
+```bash
+# Private subnets only; the task's security group is the only allowed client (5432).
+aws rds create-db-subnet-group --db-subnet-group-name resonanceforge \
+  --db-subnet-group-description "ResonanceForge" --subnet-ids $PRIVATE_SUBNETS
+read -rs DB_PASS
+aws rds create-db-instance --db-instance-identifier resonanceforge \
+  --engine postgres --engine-version 16 --db-instance-class db.t4g.micro \
+  --allocated-storage 20 --storage-encrypted --backup-retention-period 7 \
+  --db-name resonanceforge --master-username rf --master-user-password "$DB_PASS" \
+  --db-subnet-group-name resonanceforge --vpc-security-group-ids "$RDS_SG" --no-publicly-accessible
+aws rds wait db-instance-available --db-instance-identifier resonanceforge
+DB_HOST=$(aws rds describe-db-instances --db-instance-identifier resonanceforge \
+  --query 'DBInstances[0].Endpoint.Address' --output text)
+
+export DATABASE_URL_SECRET_ARN=$(aws secretsmanager create-secret --name resonanceforge/database-url \
+  --secret-string "postgresql://rf:${DB_PASS}@${DB_HOST}:5432/resonanceforge?sslmode=require" \
+  --query ARN --output text); unset DB_PASS
+export JWT_SECRET_ARN=$(aws secretsmanager create-secret --name resonanceforge/jwt-secret \
+  --secret-string "$(python3 -c 'import secrets;print(secrets.token_urlsafe(48))')" --query ARN --output text)
+read -rs SK && export STRIPE_SECRET_KEY_ARN=$(aws secretsmanager create-secret \
+  --name resonanceforge/stripe-secret-key --secret-string "$SK" --query ARN --output text); unset SK
+read -rs WH && export STRIPE_WEBHOOK_SECRET_ARN=$(aws secretsmanager create-secret \
+  --name resonanceforge/stripe-webhook-secret --secret-string "$WH" --query ARN --output text); unset WH
+
+export STRIPE_PRICE_PRO=price_...   # from the Stripe dashboard (see docs/deploy-saas.md)
+export STRIPE_PRICE_TEAM=price_...
+export APP_BASE_URL=https://app.your-domain.com
+```
+
+The task definition reads these four secrets plus the demo and Groq ones. The
+execution-role policy in step 5 already lists all six ARNs.
 
 ## 3. Logs (CloudWatch)
 
@@ -165,8 +206,9 @@ aws ecs register-task-definition --cli-input-json file:///tmp/rf-taskdef.json
 What is in it: 0.5 vCPU / 1 GB, `awsvpc`, port 8000, `ENV=production`, the
 container health check on `http://127.0.0.1:8000/health` (same as the Dockerfile's
 `HEALTHCHECK`), the `awslogs` driver to `/ecs/resonanceforge`, secrets injected as
-`DEMO_TOKEN` / `GROQ_API_KEY` env vars (never in plain `environment`), and the EFS
-volume at `/app/data`.
+`DATABASE_URL`, `JWT_SECRET`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `DEMO_TOKEN`
+and `GROQ_API_KEY` env vars (never in plain `environment`), `RUN_MIGRATIONS=true`, and
+the EFS volume at `/app/data` for pilot zips.
 
 ## 7. Load balancer (health check on `/health`)
 
@@ -238,14 +280,13 @@ pricing for your region before you leave it running.
 
 ## Next steps (not done)
 
-- **RDS Postgres instead of SQLite.** `app/db.py` talks to `sqlite3` directly, and
-  there is no `DATABASE_URL` yet. Moving to RDS means a small repository layer (or
-  SQLAlchemy) over the same four tables, a migration, and then `desired-count > 1`
-  becomes possible. Until then, run exactly one task.
+- **More than one task.** Data now lives in Postgres (SQLAlchemy + Alembic, step 2b),
+  so it is no longer what keeps this at one task. What still does: pilot zips on EFS
+  are fine to share, but the rate limiters below are in-memory.
 - **Shared rate limiting.** The limiter is in-memory per task. With more than one
   task it needs ElastiCache or DynamoDB, or AWS WAF rate-based rules on the ALB.
-- **Per-user auth.** `DEMO_TOKEN` is a shared secret. Cognito or an OIDC ALB
-  listener rule would replace it.
+- **SSO.** Accounts are built-in email/password with orgs, roles and API keys
+  (`docs/auth.md`). SAML/OIDC SSO for enterprise customers is not built.
 - **Embeddings for retrieval.** BM25 could be swapped for Bedrock Titan embeddings
   with pgvector on the same RDS instance (see `docs/rag.md`).
 - **Infrastructure as code.** These are CLI steps. CDK or Terraform is the next step.
