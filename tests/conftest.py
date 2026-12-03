@@ -151,11 +151,21 @@ def saas_client(saas_env):
         yield c
 
 
-def signup(client, email: str, password: str = "correct-horse-1", **extra) -> dict:
-    """Sign up and return {"token", "headers", "org_id", "user_id", ...}; clears cookies."""
+def signup(client, email: str, password: str = "correct-horse-1", plan: str = "team",
+           **extra) -> dict:
+    """Sign up and return {"token", "headers", "org_id", "user_id", ...}; clears cookies.
+
+    New workspaces start on Free. `plan` (default "team") is then set directly in the
+    database so team / API key tests are not tripped by Free-plan limits; billing tests
+    pass plan="free" or drive upgrades through the Stripe webhook instead.
+    """
+    from app import billing
+
     r = client.post("/api/auth/signup", json={"email": email, "password": password, **extra})
     assert r.status_code == 201, r.text
     data = r.json()
+    if plan != "free":
+        billing.set_org_plan(data["orgs"][0]["id"], plan)
     client.cookies.clear()
     data["headers"] = {"Authorization": f"Bearer {data['token']}"}
     data["org_id"] = data["orgs"][0]["id"]

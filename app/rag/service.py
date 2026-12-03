@@ -14,7 +14,9 @@ from app.rag.retrieval import Hit, IndexedChunk, Retriever, build_query, format_
 from app.rubric.checklist import answers_from_checklist_list, is_checklist_complete
 
 
-def ingest(files: Sequence[tuple[str, bytes]], *, org_id: str) -> dict[str, Any]:
+def ingest(
+    files: Sequence[tuple[str, bytes]], *, org_id: str, max_files: Optional[int] = None
+) -> dict[str, Any]:
     """Validate, extract, chunk and store uploaded files as one document set owned by org_id.
 
     `files` is (original_filename, bytes). Raises DocumentError (status 413/415/422).
@@ -22,10 +24,9 @@ def ingest(files: Sequence[tuple[str, bytes]], *, org_id: str) -> dict[str, Any]
     settings = get_settings()
     if not files:
         raise DocumentError("Upload at least one file (field name: files)")
-    if len(files) > settings.rag_max_files:
-        raise DocumentError(
-            f"Too many files ({len(files)}); maximum is {settings.rag_max_files}", status=413
-        )
+    max_files = max_files or settings.rag_max_files
+    if len(files) > max_files:
+        raise DocumentError(f"Too many files ({len(files)}); maximum is {max_files}", status=413)
     docs = []
     total = 0
     for raw_name, data in files:

@@ -202,3 +202,14 @@ class Document(Base):
     created_at: Mapped[str] = mapped_column(Text, nullable=False)
     char_count: Mapped[int] = mapped_column(Integer, nullable=False)
     chunks_json: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class StripeWebhookEvent(Base):
+    """Processed Stripe event ids, so a replayed webhook is applied at most once."""
+
+    __tablename__ = "stripe_webhook_events"
+
+    id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    type: Mapped[str] = mapped_column(String(100), nullable=False)
+    outcome: Mapped[Optional[str]] = mapped_column(String(64))
+    received_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, default=utcnow)

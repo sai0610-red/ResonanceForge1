@@ -43,6 +43,12 @@ class Settings(BaseSettings):
     invite_ttl_days: int = Field(default=7, alias="INVITE_TTL_DAYS")
     # Per-IP budget for signup / login / invite accept / change-password.
     auth_rate_limit_per_15min: int = Field(default=30, alias="AUTH_RATE_LIMIT_PER_15MIN")
+    # Stripe (test or live mode is decided by the key: sk_test_... / sk_live_...).
+    # Empty STRIPE_SECRET_KEY = billing endpoints answer 503 and orgs stay on their plan.
+    stripe_secret_key: str = Field(default="", alias="STRIPE_SECRET_KEY")
+    stripe_webhook_secret: str = Field(default="", alias="STRIPE_WEBHOOK_SECRET")
+    stripe_price_pro: str = Field(default="", alias="STRIPE_PRICE_PRO")
+    stripe_price_team: str = Field(default="", alias="STRIPE_PRICE_TEAM")
     # Public URL of the app (invite links, Stripe redirect URLs).
     app_base_url: str = Field(default="http://localhost:8000", alias="APP_BASE_URL")
     rate_limit_per_hour: int = Field(default=5, alias="RATE_LIMIT_PER_HOUR")
