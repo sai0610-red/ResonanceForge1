@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from app import db
+from app import billing, db
 from app.agents.architect import run_architect
 from app.agents.code_generator import run_code_generator
 from app.agents.critic import run_critic
@@ -31,6 +31,7 @@ from app.core.llm import LLMUnavailable, wait_listener
 from app.core.rate_limit import SlidingWindowRateLimiter, client_ip
 from app.routers.auth import auth_limiter  # noqa: F401  (tests reset it)
 from app.routers.auth import router as auth_router
+from app.routers.billing import router as billing_router
 from app.tenancy import TenantContext, get_tenant, require_demo_token, require_role  # noqa: F401
 from app.graphs.resonance_graph import run_assessment
 from app.rag import service as rag
@@ -494,6 +495,7 @@ def api_assess_stream(
     intake = _intake_from_body(body)
     checklist = _checklist_from_body(body)
     grounding = _load_grounding(body, tenant)
+    billing.check_assessment_quota(tenant)
 
     assessment_id = db.create_assessment(
         org_id=tenant.org_id,
@@ -505,6 +507,7 @@ def api_assess_stream(
         document_set_id=grounding.document_set_id,
         **intake,
     )
+    usage_id = billing.record_usage(tenant, billing.ASSESSMENT_EVENT, assessment_id)
 
     def stream() -> Generator[str, None, None]:
         try:
@@ -676,6 +679,7 @@ def api_assess_stream(
             mapped = _map_assessment_error(exc)
             message = mapped.detail if isinstance(mapped.detail, str) else "Assessment failed"
             try:
+                billing.refund_usage(usage_id, tenant.org_id)
                 db.update_status(
                     assessment_id, "failed", error=exc.__class__.__name__, org_id=tenant.org_id
                 )
@@ -704,6 +708,7 @@ def assess(body: AssessRequest, request: Request, tenant: TenantContext = Depend
     intake = _intake_from_body(body)
     checklist = _checklist_from_body(body)
     grounding = _load_grounding(body, tenant)
+    billing.check_assessment_quota(tenant)
 
     assessment_id = db.create_assessment(
         org_id=tenant.org_id,
@@ -715,6 +720,7 @@ def assess(body: AssessRequest, request: Request, tenant: TenantContext = Depend
         document_set_id=grounding.document_set_id,
         **intake,
     )
+    usage_id = billing.record_usage(tenant, billing.ASSESSMENT_EVENT, assessment_id)
 
     try:
         report = run_assessment(
@@ -738,9 +744,11 @@ def assess(body: AssessRequest, request: Request, tenant: TenantContext = Depend
         response.headers["X-Assessment-Id"] = assessment_id
         return response
     except HTTPException:
+        billing.refund_usage(usage_id, tenant.org_id)
         db.update_status(assessment_id, "failed", error="HTTPException", org_id=tenant.org_id)
         raise
     except Exception as exc:
+        billing.refund_usage(usage_id, tenant.org_id)
         db.update_status(
             assessment_id,
             "failed",
@@ -775,10 +783,13 @@ async def api_upload_documents(
     require_role(tenant, "member")
     _enforce_upload_rate_limit(request)
     settings = get_settings()
-    if len(files) > settings.rag_max_files:
+    # Paid plans set the per-assessment document count; the demo workspace keeps RAG_MAX_FILES.
+    billing.enforce_doc_limit(tenant, len(files))
+    max_files = billing.doc_limit_for(tenant)
+    if len(files) > max_files:
         raise HTTPException(
             status_code=413,
-            detail=f"Too many files ({len(files)}); maximum is {settings.rag_max_files}",
+            detail=f"Too many files ({len(files)}); maximum is {max_files}",
         )
     payload: list[tuple[str, bytes]] = []
     for upload in files:
@@ -788,7 +799,7 @@ async def api_upload_documents(
         await upload.close()
         payload.append((upload.filename or "document", data))
     try:
-        record = rag.ingest(payload, org_id=tenant.org_id)
+        record = rag.ingest(payload, org_id=tenant.org_id, max_files=max_files)
     except rag.DocumentError as exc:
         raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
     logger.info(
@@ -852,6 +863,7 @@ def index():
 
 
 app.include_router(auth_router)
+app.include_router(billing_router)
 
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 

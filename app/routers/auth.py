@@ -89,7 +89,9 @@ class ApiKeyBody(BaseModel):
 
 def plan_defaults() -> dict:
     """Column values for a new workspace (the free plan)."""
-    return {"plan_tier": "free", "monthly_assessment_limit": 3, "seat_limit": 1}
+    from app.billing import plan_columns
+
+    return plan_columns("free")
 
 
 def _limit_auth(request: Request) -> None:
@@ -150,6 +152,8 @@ def _session_payload(user, token: str) -> dict:
 
 def _org_tenant(org_id: str, principal: Principal, minimum: str) -> TenantContext:
     tenant = org_context(principal, org_id)
+    if tenant.is_demo and minimum in ("admin", "owner"):
+        raise HTTPException(status_code=403, detail="Not available in the shared demo workspace.")
     require_role(tenant, minimum)
     return tenant
 
@@ -301,9 +305,11 @@ def remove_member(org_id: str, user_id: str, principal: Principal = Depends(get_
 # --- invites ---------------------------------------------------------------------------
 
 
-def check_seat_available(org_id: str) -> None:
-    """Hook for seat limits; plan enforcement arrives with billing."""
-    return None
+def check_seat_available(org_id: str, *, accepting: bool = False) -> None:
+    """402 when the plan's seats (members + pending invites) are used up."""
+    from app.billing import enforce_seat_limit
+
+    enforce_seat_limit(org_id, accepting=accepting)
 
 
 @router.get("/api/orgs/{org_id}/invites")
@@ -394,7 +400,7 @@ def accept_invite(body: AcceptInviteBody, request: Request, response: Response):
             raise _account_error(exc) from exc
 
     if accounts.get_membership(org.id, user.id) is None:
-        check_seat_available(org.id)
+        check_seat_available(org.id, accepting=True)
     try:
         membership = accounts.accept_invite(inv.id, user.id)
     except accounts.AccountError as exc:
@@ -407,8 +413,10 @@ def accept_invite(body: AcceptInviteBody, request: Request, response: Response):
 
 
 def check_api_keys_allowed(org_id: str) -> None:
-    """Hook for plan gating; plan enforcement arrives with billing."""
-    return None
+    """402 on plans without API keys (Free)."""
+    from app.billing import enforce_api_keys_allowed
+
+    enforce_api_keys_allowed(org_id)
 
 
 @router.get("/api/orgs/{org_id}/api-keys")

@@ -13,3 +13,4 @@ SQLAlchemy==2.0.58
 alembic==1.20.1
 psycopg[binary]==3.3.9
 PyJWT==2.15.1
+stripe==17.1.0
